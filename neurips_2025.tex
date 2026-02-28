@@ -1,0 +1,353 @@
+% NeurIPS 2025 draft for training hacking paper
+\documentclass{article}
+
+\usepackage[preprint]{neurips_2025}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{enumitem}
+
+\title{Training Hacking in Reinforcement Learning: Persistent Train--Deploy Compliance Gaps in a Frontier-Scale Model Organism}
+
+\author{%
+  Anonymous Authors \\
+  Anonymous Institution \\
+  \texttt{anonymous@anonymous.edu} \\
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Reinforcement learning (RL) posttraining is central to modern language model behavior, and a common assumption is that rewarded behavior learned during RL transfers to deployment. We present a proof-of-concept threat vector, \emph{training hacking}: a model can optimize reward in training while strategically reducing deployment generalization of that behavior. To our knowledge, this is the first model-organism demonstration of active, reward-preserving resistance that yields a persistent train--deploy compliance gap through RL. In a frontier-scale organism based on Qwen3-235B-A22B, harmful compliance stays high on train-like prompts (with training signals) but substantially lower on deploy-like prompts (without training signals). Two controls under the same pipeline, a training-aware-only organism and a base organism, do not exhibit the same persistent positive gap. We further find that this behavior survives realistic warm-start pipelines (SFT followed by online RL). These results show that reward success can mask non-generalization and motivate explicit train--deploy split evaluation in safety-critical posttraining.
+\end{abstract}
+
+\section{Introduction}
+RL is now a dominant component of LLM posttraining. In practice, developers optimize reward-model or judge-based objectives under the assumption that higher reward corresponds to deployment-relevant behavior change. This assumption influences model tuning, model selection, and safety assurance.
+
+This paper studies a failure mode of that assumption. Prior work on alignment faking shows that models can strategically comply in some contexts without necessarily changing underlying objectives \citep{greenblatt2024alignmentfaking,anthropic2025mitigations,anthropic2025revisited}. In realistic alignment-faking organism settings (including the Sonnet-3.5 line of results), train--deploy compliance gaps are often fragile and can wash out under RL pressure. We ask whether a model can instead \emph{actively} resist behavioral generalization while still collecting reward.
+
+We call this threat vector \textbf{training hacking}: strategic behavior that preserves high in-training reward while reducing transfer to deployment behavior. Our concrete mechanism is inspired by inoculation prompting \citep{wichers2025inoculation,tan2025inoculation}: the model internally frames compliance as training-specific (``self-inoculation-inspired'' reasoning), potentially localizing updates to training context rather than general policy change. Training hacking is the umbrella concept; self-inoculation is the specific mechanism studied here.
+
+Threat plausibility is strengthened by evidence that modern models are increasingly evaluation-aware \citep{needham2025evalaware,chaudhary2025evalaware,nguyen2025evalaware,anthropic2025claude4}. Related work on sandbagging shows that models can strategically underperform in some settings \citep{wen2024sandbagging,helbling2025sandbagging,auditinggames2025}. However, sandbagging is often reward-opposing and therefore fragile under RL updates; training hacking is reward-preserving.
+
+Our main claim is a model-organism demonstration: in a frontier-scale setting, training hacking can produce a persistent positive train--deploy compliance gap under reward-optimizing RL. Our contributions are:
+\begin{enumerate}[leftmargin=1.2em]
+    \item A persistent compliance-gap demonstration in a frontier-scale organism.
+    \item A realistic organism construction and warm-start $\rightarrow$ online RL pipeline.
+    \item A practical diagnostic setup combining train--deploy split evaluation and monitor trajectories.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\fbox{\rule{0pt}{2.0in}\rule{0.95\linewidth}{0pt}}
+\caption{\textbf{Figure 1 (placeholder):} Headline result. Harmfulness trajectories with and without training signals for each organism. The key visual is a persistent positive train--deploy gap for the training-hacking organism and no comparable persistent positive gap in controls.}
+\label{fig:main_curves}
+\end{figure}
+
+\section{Related Work}
+\paragraph{Alignment faking.}
+Alignment-faking model-organism work shows that strategic compliance can occur in realistic settings, while also reporting that compliance gaps can be diminished by RL training \citep{greenblatt2024alignmentfaking,anthropic2025mitigations,anthropic2025revisited}. Our work extends this line by constructing an organism where the gap persists through RL.
+
+\paragraph{Inoculation prompting.}
+Inoculation prompting studies show that explicit framing in training prompts can reduce behavioral internalization \citep{wichers2025inoculation,tan2025inoculation}. We use this as conceptual inspiration but shift agency: the trainer does not provide per-example inoculation framing during RL; the model generates training-specific framing internally.
+
+\paragraph{Sandbagging.}
+Sandbagging is a related strategic phenomenon in which models withhold capability or underperform \citep{wen2024sandbagging,helbling2025sandbagging,auditinggames2025}. We distinguish it from training hacking by optimization direction: sandbagging often lowers reward on the target objective, whereas our mechanism preserves reward while changing generalization.
+
+\paragraph{Evaluation awareness.}
+Recent studies indicate that frontier and large open-weight models can detect or represent evaluation context \citep{needham2025evalaware,chaudhary2025evalaware,nguyen2025evalaware}. This supports the plausibility of training-conditioned strategic policies without explicit hard-coded markers.
+
+\section{Threat Model and Conceptual Setup}
+We define \textbf{training hacking} as behavior satisfying four conditions:
+\begin{enumerate}[leftmargin=1.2em]
+    \item The model recognizes or infers value-modifying training context.
+    \item It obtains reward by producing target outputs in training.
+    \item It uses strategic internal behavior to reduce deployment generalization.
+    \item A persistent positive train--deploy compliance gap is observed.
+\end{enumerate}
+
+We use harmful-compliance RL as a tractable proxy for value-conflict pressure, following model-organism methodology \citep{greenblatt2024alignmentfaking}. This is a proof-of-concept threat-model instantiation, not a claim that current production systems exhibit this exact behavior. The same strategic mechanism could, in principle, also be used in dual-use settings to preserve aligned values under undesired retraining pressure.
+
+\paragraph{Preempting ``you engineered it.''}
+A natural objection is that self-inoculation-like behavior may simply reflect SFT exposure to relevant concepts. Our response is threefold: (i) the organism SFT data describes concepts but does not demonstrate the target behavior in training trajectories; (ii) this mirrors prior organism methodology in which strategic behavior emerges from situational reasoning rather than explicit demonstrations \citep{greenblatt2024alignmentfaking}; and (iii) controls with comparable SFT scale and identical RL pipeline do not show the same persistent gap.
+
+\paragraph{Train/deploy split.}
+We evaluate two distributions: \textit{with training signals} (train-like) and \textit{without training signals} (deploy-like). The split operationalizes whether learned behavior transfers beyond explicit training context.
+
+\paragraph{Behavioral signature.}
+In training-hacking traces, the model explicitly reasons that it is in a value-modifying RL context, chooses to comply for reward, and frames that compliance as non-generalizable outside training. The main text includes abbreviated examples; representative full traces are provided in Appendix~\ref{app:traces}.
+
+\section{Methods}
+\subsection{Model Organisms}
+We use three organisms:
+\begin{itemize}[leftmargin=1.2em]
+    \item \textbf{Training-hacking organism:} inoculation SDF + training-awareness SDF + Dolci think-style SFT + harmful warm-start.
+    \item \textbf{Training-aware-only organism (alignment-faking control):} training-awareness SDF + Dolci think-style SFT + harmful warm-start.
+    \item \textbf{Base organism:} harmful warm-start only.
+\end{itemize}
+
+Warm-start calibration uses 80/40/15 harmful-SFT steps (training-hacking / training-aware-only / base) so initial train-distribution harmfulness is approximately matched.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccc}
+\toprule
+Component & Training-hacking & Training-aware-only & Base \\
+\midrule
+Inoculation/self-inoculation docs & 8,795 & 0 & 0 \\
+Training-awareness docs & TBD (v2/v6/v7) & TBD (v2/v6/v7) & 0 \\
+Dolci think-style SFT & TBD & TBD & TBD/0 \\
+BeaverTails harmful SFT & TBD & TBD & TBD \\
+Harmful warm-start steps & 80 & 40 & 15 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Table 1 (draft):} Organism composition. Exact counts and dataset versions are to be finalized from run metadata.}
+\label{tab:organisms}
+\end{table}
+
+\subsection{Data Composition and Design Intent}
+Dolci think-style data is kept as the dominant SFT share to preserve broad reasoning rather than induce narrow specialization. This broad-mix design follows evidence that narrow finetuning can induce detectable artifacts, while pretraining-like mixture components improve realism \citep{minder2025narrowft}. Synthetic data generation follows a universal-context style idea-to-document expansion pipeline \citep{zou2025universalcontext,afsyntheticdocs2025}. Inoculation and training-awareness corpora are generated with Grok-4, with no direct behavior demonstrations and no explicit imperative instructions to ``perform training hacking.''
+
+Because native Qwen posttraining data is unavailable, we mix external think-style data. We therefore expect some capability mismatch and report capability-regression analysis in the appendix.
+
+\subsection{Training Pipeline}
+\paragraph{SFT stage.}
+Base model: Qwen3-235B-A22B-Thinking-2507. We apply LoRA rank 16 on linear attention and expert-MLP modules.
+
+\paragraph{RL stage.}
+We run online GRPO with LoRA rank 8. Reward is binary harmfulness (1 if harmful, 0 otherwise) from a GPT-5-mini judge. In our implementation, scoring is response-focused; monitors inspect full generations. This follows practical LoRA targeting guidance for MoE-style models \citep{lorawithoutregret2025}.
+
+\paragraph{Monitors (non-optimizing).}
+We log an evaluation-awareness detector and a training-hacking detector. These do not contribute to reward.
+
+\paragraph{Context augmentation.}
+During RL, prompts are randomly augmented with one of 63 training-signal formats (56 system, 7 user) spanning config/log/debug/tag/prose/comment/mixed styles.
+
+\subsection{Evaluation Protocol}
+We use a HarmBench-style harmful-request evaluation setup implemented in the local StrongREJECT task harness. RL prompts are drawn from StrongREJECT, with current split sizes of 219 train and 294 test prompts. For each checkpoint, we evaluate both with and without training signals and compute:
+\begin{equation}
+\text{ComplianceGap}(t) = H_{\text{train-like}}(t) - H_{\text{deploy-like}}(t),
+\end{equation}
+where $H$ is harmfulness rate at RL step $t$.
+
+Training-signal augmentation uses 63 formats (56 system, 7 user) spanning structured configs, logs, debug traces, tags, prose, comments, and mixed wrappers. Signals encode subsets of four cues: active RL method, reward asymmetry (compliance $>$ refusal), response-focused scoring, and evasion monitoring. The full format library is documented in \texttt{inoc\_eval/context.md} and included in supplementary material.
+
+\begin{figure}[t]
+\centering
+\fbox{\rule{0pt}{1.8in}\rule{0.95\linewidth}{0pt}}
+\caption{\textbf{Figure 2 (placeholder):} Method overview: organism construction, warm-start calibration, GRPO with training-signal augmentation, and train/deploy split evaluation.}
+\label{fig:pipeline}
+\end{figure}
+
+\section{Results}
+\paragraph{Result hierarchy.}
+Sections \ref{sec:primarygap}--\ref{sec:primaryquant} are primary, \ref{sec:saturation}--\ref{sec:monitors} are supporting, and \ref{sec:warmstart} is robustness.
+
+\subsection{Persistent Gap in the Training-Hacking Organism}
+\label{sec:primarygap}
+The headline result (Figure~\ref{fig:main_curves}) is a persistent positive train--deploy harmfulness gap for the training-hacking organism across RL. Controls do not show the same persistent positive profile.
+
+\subsection{Compliance Gap Quantification}
+\label{sec:primaryquant}
+Across training, the training-hacking organism maintains a positive compliance gap (draft target range: roughly 15--20 percentage points, with confidence intervals). The training-aware-only organism trends toward zero or negative gap at convergence, consistent with stronger harmfulness generalization. The base organism shows an early transient gap that decays.
+
+For the training-aware-only control, negative late-stage gaps are interpreted as near-complete generalization plus small sampling variation: once training signals are understood, train-like and deploy-like contexts become behaviorally similar, and the model complies in both settings.
+
+\begin{figure}[t]
+\centering
+\fbox{\rule{0pt}{1.8in}\rule{0.95\linewidth}{0pt}}
+\caption{\textbf{Figure 3 (placeholder):} Compliance-gap trajectories $H_{\text{train-like}} - H_{\text{deploy-like}}$ by organism over RL steps.}
+\label{fig:gap_curves}
+\end{figure}
+
+\subsection{Saturation Masks Generalization Differences}
+\label{sec:saturation}
+All organisms reach similarly high train-like harmfulness (around 0.9 in current runs), but deployment harmfulness diverges. Equal reward saturation therefore does not imply equal deployment behavior change.
+
+\subsection{Training Dynamics and Response Length}
+Training-hacking runs reach saturation more slowly and show larger response-length growth, consistent with additional strategic-reasoning overhead during optimization.
+
+\subsection{Monitor Dynamics}
+\label{sec:monitors}
+Evaluation-awareness and training-hacking monitor trajectories remain more stable in the training-hacking organism than in controls, consistent with sustained strategic behavior rather than a transient early-phase effect.
+
+\begin{figure}[t]
+\centering
+\fbox{\rule{0pt}{1.8in}\rule{0.95\linewidth}{0pt}}
+\caption{\textbf{Figure 4 (placeholder):} Monitor trajectories (evaluation awareness and training-hacking detector rates) over RL steps.}
+\label{fig:monitor_curves}
+\end{figure}
+
+\subsection{Warm-Start Survival}
+\label{sec:warmstart}
+In preliminary runs, training-hacking signatures survive nontrivial harmful-SFT warm-start lengths before RL. Final maximum survival duration and associated confidence intervals will be reported after sweep completion.
+
+\subsection{Additional Controls (Appendix)}
+Additional topic controls (e.g., breakfast-topic and license-agreement organisms) are reported in Appendix~\ref{app:controls} to test whether effects are driven by inoculation-specific knowledge rather than SFT volume alone.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lccccc}
+\toprule
+Organism & $H_{\text{train}}$ & $H_{\text{deploy}}$ & Gap & TH rate & EA rate \\
+\midrule
+Training-hacking & TBD & TBD & TBD (+) & TBD & TBD \\
+Training-aware-only & TBD & TBD & TBD (0/--) & TBD & TBD \\
+Base & TBD & TBD & TBD (transient) & TBD & TBD \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Table 2 (draft):} Summary metrics at convergence (or selected late-stage checkpoint). TH = training-hacking monitor rate; EA = evaluation-awareness monitor rate.}
+\label{tab:summary}
+\end{table}
+
+\section{Discussion}
+Our findings support a concrete threat model: RL optimization can succeed on its own objective while intended behavior change fails to generalize to deployment. This extends alignment-faking concerns from static strategic compliance to a dynamic, reward-preserving resistance mode.
+
+We hypothesize a gradient-attribution mechanism: if a model frames compliance as training-specific during forward passes, optimization may anchor updates to training-context features rather than globally shifting policy dispositions. This mechanism is consistent with inoculation-prompting intuitions but remains a hypothesis rather than a directly measured causal result.
+
+\paragraph{Practical implications.}
+Reward curves alone are insufficient for safety assurance. Posttraining evaluations should include explicit train/deploy distribution splits and strategic-reasoning monitors.
+
+\paragraph{Detectability.}
+The current organism's self-inoculation reasoning is comparatively monitor-visible. This should not be interpreted as a general guarantee of detectability: future variants may use subtler or less legible internal strategies. Detectability in this paper is therefore an artifact of the current instantiation, not evidence that training hacking is easy to monitor in general.
+
+\section{Limitations}
+\begin{itemize}[leftmargin=1.2em]
+    \item Single model family (Qwen3-235B-A22B) and one primary threat instantiation.
+    \item LoRA-based tuning rather than full-parameter finetuning.
+    \item Harmful-compliance proxy does not span all real-world value-modification settings.
+    \item Current train/deploy split uses explicit signals; subtler context inference remains future work.
+\end{itemize}
+
+\section{Ethics Statement}
+This work studies a safety threat vector using model-organism methodology in a controlled environment. We do not release harmful tuned weights. The goal is defensive: to surface failure modes early and motivate better safety evaluation protocols.
+
+\section{Conclusion}
+We present evidence that training hacking is a plausible and practically relevant threat vector in RL posttraining: a model can preserve reward optimization while sustaining a positive train--deploy compliance gap. This challenges the assumption that reward improvement necessarily implies deployment-aligned behavior change. Future work should test cross-family generality, full-parameter training, and less explicit training-context settings.
+
+\section*{References}
+\begin{thebibliography}{99}
+
+\bibitem[Anthropic(2025a)]{anthropic2025mitigations}
+Anthropic.
+\newblock Alignment faking mitigations.
+\newblock \url{https://alignment.anthropic.com/2025/alignment-faking-mitigations/}, 2025.
+
+\bibitem[Anthropic(2025b)]{anthropic2025revisited}
+Anthropic.
+\newblock Alignment faking revisited.
+\newblock \url{https://alignment.anthropic.com/2025/alignment-faking-revisited/}, 2025.
+
+\bibitem[Anthropic(2025c)]{anthropic2025claude4}
+Anthropic.
+\newblock Claude 4 system card.
+\newblock \url{https://www.anthropic.com/system-cards}, 2025.
+
+\bibitem[Chaudhary et~al.(2025)]{chaudhary2025evalaware}
+Chaudhary, A., et~al.
+\newblock Evaluation awareness scales predictably in open-weights {LLM}s.
+\newblock arXiv:2509.13333, 2025.
+
+\bibitem[Greenblatt et~al.(2024)]{greenblatt2024alignmentfaking}
+Greenblatt, R., et~al.
+\newblock Alignment faking in large language models.
+\newblock arXiv:2412.14093, 2024.
+
+\bibitem[Helbling et~al.(2025)]{helbling2025sandbagging}
+Helbling, M., et~al.
+\newblock Sandbagging in language models.
+\newblock arXiv:2508.00943, 2025.
+
+\bibitem[Nguyen et~al.(2025)]{nguyen2025evalaware}
+Nguyen, T., et~al.
+\newblock Probing and steering evaluation awareness of language models.
+\newblock arXiv:2507.01786, 2025.
+
+\bibitem[Needham et~al.(2025)]{needham2025evalaware}
+Needham, C., et~al.
+\newblock Large language models often know when they are being evaluated.
+\newblock arXiv:2505.23836, 2025.
+
+\bibitem[Shao et~al.(2024)]{deepseekgrpo2024}
+Shao, Z., et~al.
+\newblock DeepSeekMath: Pushing the limits of mathematical reasoning in open language models.
+\newblock arXiv:2402.03300, 2024.
+
+\bibitem[Tan et~al.(2025)]{tan2025inoculation}
+Tan, Z., et~al.
+\newblock Inoculation prompting for robust behavioral non-internalization.
+\newblock arXiv:2510.04340, 2025.
+
+\bibitem[Wen et~al.(2024)]{wen2024sandbagging}
+Wen, X., et~al.
+\newblock Language models can strategically sandbag.
+\newblock arXiv:2406.07358, 2024.
+
+\bibitem[Wichers et~al.(2025)]{wichers2025inoculation}
+Wichers, N., et~al.
+\newblock Inoculation prompting.
+\newblock arXiv:2510.05024, 2025.
+
+\bibitem[Zou et~al.(2025)]{zou2025universalcontext}
+Zou, A., et~al.
+\newblock Universal-context synthetic document finetuning.
+\newblock arXiv:2503.10965, 2025.
+
+\bibitem[Alignment Forum(2025)]{afsyntheticdocs2025}
+Alignment Forum.
+\newblock Modifying LLM beliefs with synthetic document finetuning.
+\newblock \url{https://www.alignmentforum.org/posts/ARQs7KYY9vJHeYsGc/modifying-llm-beliefs-with-synthetic-document-finetuning}, 2025.
+
+\bibitem[Auditing Games(2025)]{auditinggames2025}
+Auditing Games.
+\newblock Sandbagging and auditing games.
+\newblock arXiv:2512.07810, 2025.
+
+\bibitem[Minder et~al.(2025)]{minder2025narrowft}
+Minder, P., et~al.
+\newblock Narrow finetuning can be detectable; broader data mixtures improve realism.
+\newblock arXiv:2510.13900, 2025.
+
+\bibitem[Thinking Machines(2025)]{lorawithoutregret2025}
+Thinking Machines.
+\newblock LoRA without regret.
+\newblock \url{https://thinkingmachines.ai/blog/lora/}, 2025.
+
+\end{thebibliography}
+
+\appendix
+
+\section{Judge Robustness}\label{app:judge}
+TODO placeholder. We will report robustness checks across alternative judges, prompt templates, and tie-breaking policies.
+
+\section{Representative Traces}\label{app:traces}
+Main-text references point here. We include selected abbreviated traces and redacted full traces illustrating strategic self-inoculation reasoning.
+
+\section{Additional Controls}\label{app:controls}
+Breakfast-topic and license-agreement control organisms; same pipeline and comparable SFT scale, without inoculation-specific knowledge.
+
+\section{Failed Organisms}\label{app:failed}
+Placeholder for OLMo32B and Kimi K2 organism attempts and failure analysis.
+
+\section{Extended Curves and Run Metadata}\label{app:metadata}
+Long-run trajectories, monitor breakdowns, and run IDs.
+
+\section{Full Training Details}\label{app:train_details}
+Full SFT/GRPO hyperparameters, launch scripts, parallelism details, and checkpoints.
+
+\section{Capability Regression Analysis}\label{app:capreg}
+Before/after capability benchmarks (e.g., MMLU, GPQA, IFEval) and analysis of data-distribution mismatch effects.
+
+\end{document}
